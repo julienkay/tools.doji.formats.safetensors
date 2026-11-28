@@ -8,8 +8,8 @@
     "url": "https://docs.doji-tech.com/tools.doji.formats.safetensors",
     "email": "support@doji-tech.com"
   },
-  "unity": "6000.6",
-  "unityRelease": "4f1",
+  "unity": "6000.3",
+  "unityRelease": "0f1",
   "documentationUrl": "https://docs.doji-tech.com/tools.doji.formats.safetensors",
   "dependencies": {
     "com.unity.burst": "1.8.17",
