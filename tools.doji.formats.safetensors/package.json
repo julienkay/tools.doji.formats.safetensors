@@ -1,0 +1,18 @@
+{
+  "name": "tools.doji.formats.safetensors",
+  "version": "0.1.0",
+  "displayName": "Safetensors Format",
+  "description": "Reads safetensors model files (the format of Hugging Face): header, tensor table, and tensor data, with Burst jobs that convert the tensors to float32.",
+  "author": {
+    "name": "Doji Technologies",
+    "url": "https://docs.doji-tech.com/tools.doji.formats.safetensors",
+    "email": "support@doji-tech.com"
+  },
+  "unity": "6000.6",
+  "unityRelease": "4f1",
+  "documentationUrl": "https://docs.doji-tech.com/tools.doji.formats.safetensors",
+  "dependencies": {
+    "com.unity.burst": "1.8.17",
+    "com.unity.collections": "2.4.3"
+  }
+}

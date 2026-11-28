@@ -1,0 +1,23 @@
+{
+    "name": "Doji.Safetensors.Editor.Tests",
+    "rootNamespace": "Doji.Safetensors.Tests",
+    "references": [
+        "GUID:6e8d2ca56ef2431bbcc64f6b558e8b68"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
