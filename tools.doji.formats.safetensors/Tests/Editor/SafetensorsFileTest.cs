@@ -23,7 +23,7 @@ namespace Doji.Safetensors.Tests {
         private static float[] ReadFloats(SafetensorsFile file, string name) {
             var tensor = file.GetTensor(name);
             using var data = new NativeArray<byte>((int)tensor.ElementCount * 4, Allocator.Temp);
-            file.ReadTensorAsFloat32(tensor, data);
+            file.ReadTensor(tensor, SafetensorsOutput.Float32, false, data);
             return data.Reinterpret<float>(1).ToArray();
         }
 
@@ -46,7 +46,7 @@ namespace Doji.Safetensors.Tests {
 
         [TestCase("f32", 6)]
         [TestCase("f16", 20)]
-        public void ReadTensorAsFloat32_GivesTheValues(string name, int count) {
+        public void ReadTensor_GivesTheValues(string name, int count) {
             var file = SafetensorsFile.Open(DataPath("test.safetensors"));
             Assert.That(ReadFloats(file, name), Is.EqualTo(Enumerable.Range(0, count).Select(Value).ToArray()));
         }
@@ -54,23 +54,43 @@ namespace Doji.Safetensors.Tests {
         /// <summary>A [rows, columns] tensor reads as [columns, rows].</summary>
         [TestCase("f32", 2, 3)]
         [TestCase("f16", 4, 5)]
-        public void ReadTensorAsFloat32_Transposes(string name, int rows, int columns) {
+        public void ReadTensor_Transposes(string name, int rows, int columns) {
             var file = SafetensorsFile.Open(DataPath("test.safetensors"));
             var tensor = file.GetTensor(name);
             using var data = new NativeArray<byte>(rows * columns * 4, Allocator.Temp);
-            file.ReadTensorAsFloat32(tensor, data, transpose: true);
+            file.ReadTensor(tensor, SafetensorsOutput.Float32, true, data);
             float[] expected = Enumerable.Range(0, rows * columns).Select(i => Value(i % rows * columns + i / rows)).ToArray();
             Assert.That(data.Reinterpret<float>(1).ToArray(), Is.EqualTo(expected));
-            Assert.Throws<ArgumentException>(() => file.ReadTensorAsFloat32(file.GetTensor("bf16"), new NativeArray<byte>(70000 * 4, Allocator.Temp), transpose: true));
+            Assert.Throws<ArgumentException>(() => file.ReadTensor(file.GetTensor("bf16"), SafetensorsOutput.Float32, true, new NativeArray<byte>(70000 * 4, Allocator.Temp)));
         }
 
         /// <summary>BF16 is the top 16 bits of float32, as the test data truncates it. More elements than one job batch.</summary>
         [Test]
-        public void ReadTensorAsFloat32_ConvertsBF16() {
+        public void ReadTensor_ConvertsBF16() {
             var file = SafetensorsFile.Open(DataPath("test.safetensors"));
             float[] expected = Enumerable.Range(0, 70000)
                 .Select(i => BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(Value(i)) & unchecked((int)0xFFFF0000))).ToArray();
             Assert.That(ReadFloats(file, "bf16"), Is.EqualTo(expected));
+        }
+
+        /// <summary>F32 and BF16 round to float16; F16 reads as it is. Transposed too. The values of the test data are
+        /// exact in float16.</summary>
+        [TestCase("f32", 2, 3, false)]
+        [TestCase("f16", 4, 5, false)]
+        [TestCase("f16", 4, 5, true)]
+        [TestCase("bf16", 1, 70000, false)]
+        public void ReadTensor_GivesFloat16(string name, int rows, int columns, bool transpose) {
+            var file = SafetensorsFile.Open(DataPath("test.safetensors"));
+            int count = rows * columns;
+            using var data = new NativeArray<byte>(count * 2, Allocator.Temp);
+            file.ReadTensor(file.GetTensor(name), SafetensorsOutput.Float16, transpose, data);
+            float Expected(int i) {
+                int source = transpose ? i % rows * columns + i / rows : i;
+                float value = Value(source);
+                return name == "bf16" ? BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(value) & unchecked((int)0xFFFF0000)) : value;
+            }
+            float[] actual = data.Reinterpret<ushort>(1).ToArray().Select(h => Unity.Mathematics.math.f16tof32(h)).ToArray();
+            Assert.That(actual, Is.EqualTo(Enumerable.Range(0, count).Select(i => (float)Unity.Mathematics.math.f16tof32(Unity.Mathematics.math.f32tof16(Expected(i)))).ToArray()));
         }
 
         [Test]
@@ -83,10 +103,10 @@ namespace Doji.Safetensors.Tests {
         }
 
         [Test]
-        public void ReadTensorAsFloat32_RejectsIntegers() {
+        public void ReadTensor_RejectsIntegers() {
             var file = SafetensorsFile.Open(DataPath("test.safetensors"));
             using var data = new NativeArray<byte>(12, Allocator.Temp);
-            Assert.Throws<NotSupportedException>(() => file.ReadTensorAsFloat32(file.GetTensor("i64"), data));
+            Assert.Throws<NotSupportedException>(() => file.ReadTensor(file.GetTensor("i64"), SafetensorsOutput.Float32, false, data));
         }
 
         [TestCase("{\"a\":{\"dtype\":\"F32\",\"shape\":[2],\"data_offsets\":[0,8]}}", 8, ExpectedResult = null, TestName = "Open_AcceptsAValidFile")]

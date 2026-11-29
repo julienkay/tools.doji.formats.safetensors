@@ -202,37 +202,38 @@ namespace Doji.Safetensors {
         public unsafe void ReadTensor(SafetensorsTensorInfo tensor, byte* destination) => Read(tensor.Offset, tensor.ByteCount, destination);
 
         /// <summary>
-        /// Reads <paramref name="tensor"/> as float32 into the first <see cref="SafetensorsTensorInfo.ElementCount"/>
-        /// floats of <paramref name="destination"/>. F32 data is read as it is; F16 and BF16 data are converted by
-        /// <see cref="SafetensorsConvert"/>.
+        /// Reads a F32, F16 or BF16 <paramref name="tensor"/> as float32 or float16 into the first
+        /// <see cref="SafetensorsTensorInfo.ElementCount"/> values of <paramref name="destination"/>, as
+        /// <see cref="SafetensorsConvert.Schedule"/> converts it. Data of the output type is read as it is.
         /// </summary>
         /// <param name="transpose">Writes a 2-D tensor of shape [rows, columns] as [columns, rows].</param>
-        public unsafe void ReadTensorAsFloat32(SafetensorsTensorInfo tensor, NativeArray<byte> destination, bool transpose = false) {
-            if (destination.Length < tensor.ElementCount * 4) {
-                throw new ArgumentException($"{tensor} as float32 has {tensor.ElementCount * 4} bytes, more than the {destination.Length} of the destination.");
+        public unsafe void ReadTensor(SafetensorsTensorInfo tensor, SafetensorsOutput output, bool transpose, NativeArray<byte> destination) {
+            long bytes = tensor.ElementCount * (output == SafetensorsOutput.Float32 ? 4 : 2);
+            if (destination.Length < bytes) {
+                throw new ArgumentException($"{tensor} as {output} has {bytes} bytes, more than the {destination.Length} of the destination.");
             }
-            ReadTensorAsFloat32(tensor, (float*)destination.GetUnsafePtr(), transpose);
+            ReadTensor(tensor, output, transpose, (byte*)destination.GetUnsafePtr());
         }
 
-        /// <inheritdoc cref="ReadTensorAsFloat32(SafetensorsTensorInfo, NativeArray{byte}, bool)"/>
-        public unsafe void ReadTensorAsFloat32(SafetensorsTensorInfo tensor, float* destination, bool transpose = false) {
+        /// <inheritdoc cref="ReadTensor(SafetensorsTensorInfo, SafetensorsOutput, bool, NativeArray{byte})"/>
+        public unsafe void ReadTensor(SafetensorsTensorInfo tensor, SafetensorsOutput output, bool transpose, byte* destination) {
             if (transpose && tensor.Shape.Length != 2) {
                 throw new ArgumentException($"Tensor {tensor} of {Path} is not 2-D, so it does not transpose.");
             }
-            if (tensor.Dtype == SafetensorsDtype.F32 && !transpose) {
-                ReadTensor(tensor, (byte*)destination);
+            if (!SafetensorsConvert.IsSupported(tensor.Dtype)) {
+                throw new NotSupportedException($"Tensor {tensor} of {Path}: {tensor.DtypeName} to {output} is not supported.");
+            }
+            bool same = (tensor.Dtype == SafetensorsDtype.F32 && output == SafetensorsOutput.Float32)
+                || (tensor.Dtype == SafetensorsDtype.F16 && output == SafetensorsOutput.Float16);
+            if (same && !transpose) {
+                ReadTensor(tensor, destination);
                 return;
             }
-            if (!SafetensorsConvert.IsSupported(tensor.Dtype)) {
-                throw new NotSupportedException($"Tensor {tensor} of {Path}: {tensor.DtypeName} to float32 is not supported.");
-            }
+            long rows = transpose ? tensor.Shape[0] : 1;
             var source = (byte*)UnsafeUtility.Malloc(Math.Max(tensor.ByteCount, 1), 16, Allocator.Persistent);
             try {
                 ReadTensor(tensor, source);
-                var job = transpose
-                    ? SafetensorsConvert.ScheduleTransposed(tensor.Dtype, source, tensor.Shape[0], tensor.Shape[1], destination)
-                    : SafetensorsConvert.Schedule(tensor.Dtype, source, tensor.ElementCount, destination);
-                job.Complete();
+                SafetensorsConvert.Schedule(tensor.Dtype, source, rows, tensor.ElementCount / Math.Max(rows, 1), output, transpose, destination).Complete();
             } finally {
                 UnsafeUtility.Free(source, Allocator.Persistent);
             }

@@ -6,8 +6,16 @@ using Unity.Mathematics;
 
 namespace Doji.Safetensors {
 
+    /// <summary>The value type that <see cref="SafetensorsConvert"/> writes.</summary>
+    public enum SafetensorsOutput {
+        Float32,
+        /// <summary>IEEE half precision, as <c>ushort</c>. F32 and BF16 values round to the nearest float16; values
+        /// beyond ±65504 become infinity.</summary>
+        Float16,
+    }
+
     /// <summary>
-    /// Converts tensor data of a safetensors file to float32 with a Burst job over all cores.
+    /// Converts tensor data of a safetensors file to float32 or float16 with a Burst job over all cores.
     /// </summary>
     public static unsafe class SafetensorsConvert {
 
@@ -18,85 +26,69 @@ namespace Doji.Safetensors {
         public static bool IsSupported(SafetensorsDtype dtype) => dtype is SafetensorsDtype.F32 or SafetensorsDtype.F16 or SafetensorsDtype.BF16;
 
         /// <summary>
-        /// Schedules the conversion of <paramref name="count"/> elements of <paramref name="dtype"/> at
-        /// <paramref name="source"/> to float32 at <paramref name="destination"/>. Both buffers must stay alive until
-        /// the job completes.
+        /// Schedules the conversion of a [<paramref name="rows"/>, <paramref name="columns"/>] tensor of
+        /// <paramref name="dtype"/> at <paramref name="source"/> to <paramref name="output"/> at
+        /// <paramref name="destination"/>, row-major. Transposed, the data is [columns, rows]. A tensor that is not 2-D
+        /// converts as 1 row of all its values. Both buffers must stay alive until the job completes.
         /// </summary>
-        public static JobHandle Schedule(SafetensorsDtype dtype, byte* source, long count, float* destination, JobHandle dependsOn = default) {
+        public static JobHandle Schedule(SafetensorsDtype dtype, byte* source, long rows, long columns, SafetensorsOutput output, bool transpose,
+            byte* destination, JobHandle dependsOn = default) {
             if (!IsSupported(dtype)) {
-                throw new NotSupportedException($"{dtype} to float32 is not supported.");
+                throw new NotSupportedException($"{dtype} to {output} is not supported.");
             }
-            if (dtype == SafetensorsDtype.F32) {
-                UnsafeUtility.MemCpy(destination, source, count * 4);
+            long count = rows * columns;
+            bool same = (dtype == SafetensorsDtype.F32 && output == SafetensorsOutput.Float32) || (dtype == SafetensorsDtype.F16 && output == SafetensorsOutput.Float16);
+            if (same && !transpose) {
+                UnsafeUtility.MemCpy(destination, source, count * SafetensorsFile.ElementSize(dtype));
                 return dependsOn;
             }
-            var job = new ConvertJob { Dtype = dtype, Source = source, Count = count, Destination = destination };
-            return job.Schedule(checked((int)((count + Batch - 1) / Batch)), 1, dependsOn);
-        }
-
-        /// <summary>
-        /// Schedules the conversion of a [<paramref name="rows"/>, <paramref name="columns"/>] tensor of
-        /// <paramref name="dtype"/> to float32 of shape [<paramref name="columns"/>, <paramref name="rows"/>].
-        /// Both buffers must stay alive until the job completes.
-        /// </summary>
-        public static JobHandle ScheduleTransposed(SafetensorsDtype dtype, byte* source, long rows, long columns, float* destination, JobHandle dependsOn = default) {
-            if (!IsSupported(dtype)) {
-                throw new NotSupportedException($"{dtype} to float32 is not supported.");
-            }
-            var job = new TransposeJob { Dtype = dtype, Source = source, Rows = rows, Columns = columns, Destination = destination };
-            return job.Schedule(checked((int)rows), 16, dependsOn);
-        }
-
-        [BurstCompile]
-        private struct TransposeJob : IJobParallelFor {
-
-            public SafetensorsDtype Dtype;
-            [NativeDisableUnsafePtrRestriction] public byte* Source;
-            [NativeDisableUnsafePtrRestriction] public float* Destination;
-            public long Rows;
-            public long Columns;
-
-            public void Execute(int row) {
-                long start = row * Columns;
-                if (Dtype == SafetensorsDtype.F32) {
-                    var source = (float*)Source;
-                    for (long c = 0; c < Columns; c++) {
-                        Destination[c * Rows + row] = source[start + c];
-                    }
-                } else if (Dtype == SafetensorsDtype.BF16) {
-                    var source = (ushort*)Source;
-                    for (long c = 0; c < Columns; c++) {
-                        Destination[c * Rows + row] = math.asfloat((uint)source[start + c] << 16);
-                    }
-                } else {
-                    var source = (ushort*)Source;
-                    for (long c = 0; c < Columns; c++) {
-                        Destination[c * Rows + row] = math.f16tof32(source[start + c]);
-                    }
-                }
-            }
+            var job = new ConvertJob {
+                Dtype = dtype, Half = output == SafetensorsOutput.Float16, Transpose = transpose,
+                Source = source, Destination = destination, Rows = rows, Columns = columns,
+            };
+            int jobs = transpose ? checked((int)rows) : checked((int)((count + Batch - 1) / Batch));
+            return job.Schedule(jobs, transpose ? 16 : 1, dependsOn);
         }
 
         [BurstCompile]
         private struct ConvertJob : IJobParallelFor {
 
             public SafetensorsDtype Dtype;
+            public bool Half;
+            public bool Transpose;
             [NativeDisableUnsafePtrRestriction] public byte* Source;
-            [NativeDisableUnsafePtrRestriction] public float* Destination;
-            public long Count;
+            [NativeDisableUnsafePtrRestriction] public byte* Destination;
+            public long Rows;
+            public long Columns;
 
-            public void Execute(int batch) {
-                long first = (long)batch * Batch;
-                long last = math.min(first + Batch, Count);
-                var source = (ushort*)Source;
-                if (Dtype == SafetensorsDtype.BF16) {
-                    for (long i = first; i < last; i++) {
-                        Destination[i] = math.asfloat((uint)source[i] << 16);
+            public void Execute(int index) {
+                if (Transpose) {
+                    // One row of the source becomes one column of the destination.
+                    long start = index * Columns;
+                    for (long c = 0; c < Columns; c++) {
+                        Write(c * Rows + index, Read(start + c));
                     }
                 } else {
+                    long first = (long)index * Batch;
+                    long last = math.min(first + Batch, Rows * Columns);
                     for (long i = first; i < last; i++) {
-                        Destination[i] = math.f16tof32(source[i]);
+                        Write(i, Read(i));
                     }
+                }
+            }
+
+            private float Read(long i) => Dtype switch {
+                SafetensorsDtype.F32 => ((float*)Source)[i],
+                SafetensorsDtype.BF16 => math.asfloat((uint)((ushort*)Source)[i] << 16),
+                _ => math.f16tof32(((ushort*)Source)[i]),
+            };
+
+            private void Write(long i, float value) {
+                if (Half) {
+                    // Exact for F16 data: float16 to float32 and back gives the same bits.
+                    ((ushort*)Destination)[i] = (ushort)math.f32tof16(value);
+                } else {
+                    ((float*)Destination)[i] = value;
                 }
             }
         }

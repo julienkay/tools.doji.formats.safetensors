@@ -3,7 +3,8 @@
     "rootNamespace": "Doji.Safetensors.Tests",
     "references": [
         "GUID:6e8d2ca56ef2431bbcc64f6b558e8b68",
-        "Unity.Collections"
+        "Unity.Collections",
+        "Unity.Mathematics"
     ],
     "optionalUnityReferences": [
         "TestAssemblies"
