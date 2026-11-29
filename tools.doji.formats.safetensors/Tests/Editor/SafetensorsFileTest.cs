@@ -51,6 +51,19 @@ namespace Doji.Safetensors.Tests {
             Assert.That(ReadFloats(file, name), Is.EqualTo(Enumerable.Range(0, count).Select(Value).ToArray()));
         }
 
+        /// <summary>A [rows, columns] tensor reads as [columns, rows].</summary>
+        [TestCase("f32", 2, 3)]
+        [TestCase("f16", 4, 5)]
+        public void ReadTensorAsFloat32_Transposes(string name, int rows, int columns) {
+            var file = SafetensorsFile.Open(DataPath("test.safetensors"));
+            var tensor = file.GetTensor(name);
+            using var data = new NativeArray<byte>(rows * columns * 4, Allocator.Temp);
+            file.ReadTensorAsFloat32(tensor, data, transpose: true);
+            float[] expected = Enumerable.Range(0, rows * columns).Select(i => Value(i % rows * columns + i / rows)).ToArray();
+            Assert.That(data.Reinterpret<float>(1).ToArray(), Is.EqualTo(expected));
+            Assert.Throws<ArgumentException>(() => file.ReadTensorAsFloat32(file.GetTensor("bf16"), new NativeArray<byte>(70000 * 4, Allocator.Temp), transpose: true));
+        }
+
         /// <summary>BF16 is the top 16 bits of float32, as the test data truncates it. More elements than one job batch.</summary>
         [Test]
         public void ReadTensorAsFloat32_ConvertsBF16() {

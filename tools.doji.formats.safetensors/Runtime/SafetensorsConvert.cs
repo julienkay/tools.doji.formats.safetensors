@@ -34,6 +34,49 @@ namespace Doji.Safetensors {
             return job.Schedule(checked((int)((count + Batch - 1) / Batch)), 1, dependsOn);
         }
 
+        /// <summary>
+        /// Schedules the conversion of a [<paramref name="rows"/>, <paramref name="columns"/>] tensor of
+        /// <paramref name="dtype"/> to float32 of shape [<paramref name="columns"/>, <paramref name="rows"/>].
+        /// Both buffers must stay alive until the job completes.
+        /// </summary>
+        public static JobHandle ScheduleTransposed(SafetensorsDtype dtype, byte* source, long rows, long columns, float* destination, JobHandle dependsOn = default) {
+            if (!IsSupported(dtype)) {
+                throw new NotSupportedException($"{dtype} to float32 is not supported.");
+            }
+            var job = new TransposeJob { Dtype = dtype, Source = source, Rows = rows, Columns = columns, Destination = destination };
+            return job.Schedule(checked((int)rows), 16, dependsOn);
+        }
+
+        [BurstCompile]
+        private struct TransposeJob : IJobParallelFor {
+
+            public SafetensorsDtype Dtype;
+            [NativeDisableUnsafePtrRestriction] public byte* Source;
+            [NativeDisableUnsafePtrRestriction] public float* Destination;
+            public long Rows;
+            public long Columns;
+
+            public void Execute(int row) {
+                long start = row * Columns;
+                if (Dtype == SafetensorsDtype.F32) {
+                    var source = (float*)Source;
+                    for (long c = 0; c < Columns; c++) {
+                        Destination[c * Rows + row] = source[start + c];
+                    }
+                } else if (Dtype == SafetensorsDtype.BF16) {
+                    var source = (ushort*)Source;
+                    for (long c = 0; c < Columns; c++) {
+                        Destination[c * Rows + row] = math.asfloat((uint)source[start + c] << 16);
+                    }
+                } else {
+                    var source = (ushort*)Source;
+                    for (long c = 0; c < Columns; c++) {
+                        Destination[c * Rows + row] = math.f16tof32(source[start + c]);
+                    }
+                }
+            }
+        }
+
         [BurstCompile]
         private struct ConvertJob : IJobParallelFor {
 

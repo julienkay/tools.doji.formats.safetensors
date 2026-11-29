@@ -206,16 +206,20 @@ namespace Doji.Safetensors {
         /// floats of <paramref name="destination"/>. F32 data is read as it is; F16 and BF16 data are converted by
         /// <see cref="SafetensorsConvert"/>.
         /// </summary>
-        public unsafe void ReadTensorAsFloat32(SafetensorsTensorInfo tensor, NativeArray<byte> destination) {
+        /// <param name="transpose">Writes a 2-D tensor of shape [rows, columns] as [columns, rows].</param>
+        public unsafe void ReadTensorAsFloat32(SafetensorsTensorInfo tensor, NativeArray<byte> destination, bool transpose = false) {
             if (destination.Length < tensor.ElementCount * 4) {
                 throw new ArgumentException($"{tensor} as float32 has {tensor.ElementCount * 4} bytes, more than the {destination.Length} of the destination.");
             }
-            ReadTensorAsFloat32(tensor, (float*)destination.GetUnsafePtr());
+            ReadTensorAsFloat32(tensor, (float*)destination.GetUnsafePtr(), transpose);
         }
 
-        /// <inheritdoc cref="ReadTensorAsFloat32(SafetensorsTensorInfo, NativeArray{byte})"/>
-        public unsafe void ReadTensorAsFloat32(SafetensorsTensorInfo tensor, float* destination) {
-            if (tensor.Dtype == SafetensorsDtype.F32) {
+        /// <inheritdoc cref="ReadTensorAsFloat32(SafetensorsTensorInfo, NativeArray{byte}, bool)"/>
+        public unsafe void ReadTensorAsFloat32(SafetensorsTensorInfo tensor, float* destination, bool transpose = false) {
+            if (transpose && tensor.Shape.Length != 2) {
+                throw new ArgumentException($"Tensor {tensor} of {Path} is not 2-D, so it does not transpose.");
+            }
+            if (tensor.Dtype == SafetensorsDtype.F32 && !transpose) {
                 ReadTensor(tensor, (byte*)destination);
                 return;
             }
@@ -225,7 +229,10 @@ namespace Doji.Safetensors {
             var source = (byte*)UnsafeUtility.Malloc(Math.Max(tensor.ByteCount, 1), 16, Allocator.Persistent);
             try {
                 ReadTensor(tensor, source);
-                SafetensorsConvert.Schedule(tensor.Dtype, source, tensor.ElementCount, destination).Complete();
+                var job = transpose
+                    ? SafetensorsConvert.ScheduleTransposed(tensor.Dtype, source, tensor.Shape[0], tensor.Shape[1], destination)
+                    : SafetensorsConvert.Schedule(tensor.Dtype, source, tensor.ElementCount, destination);
+                job.Complete();
             } finally {
                 UnsafeUtility.Free(source, Allocator.Persistent);
             }
