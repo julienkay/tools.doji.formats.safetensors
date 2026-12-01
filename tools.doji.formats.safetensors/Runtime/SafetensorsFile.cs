@@ -206,7 +206,8 @@ namespace Doji.Safetensors {
         /// <see cref="SafetensorsTensorInfo.ElementCount"/> values of <paramref name="destination"/>, as
         /// <see cref="SafetensorsConvert.Schedule"/> converts it. Data of the output type is read as it is.
         /// </summary>
-        /// <param name="transpose">Writes a 2-D tensor of shape [rows, columns] as [columns, rows].</param>
+        /// <param name="transpose">Writes a tensor of shape [rows, ...] as [columns, rows], with columns the product of
+        /// the other dimensions: a linear weight [out, in], or a 1x1 convolution [out, in, 1, 1], as [in, out].</param>
         public unsafe void ReadTensor(SafetensorsTensorInfo tensor, SafetensorsOutput output, bool transpose, NativeArray<byte> destination) {
             long bytes = tensor.ElementCount * (output == SafetensorsOutput.Float32 ? 4 : 2);
             if (destination.Length < bytes) {
@@ -217,8 +218,8 @@ namespace Doji.Safetensors {
 
         /// <inheritdoc cref="ReadTensor(SafetensorsTensorInfo, SafetensorsOutput, bool, NativeArray{byte})"/>
         public unsafe void ReadTensor(SafetensorsTensorInfo tensor, SafetensorsOutput output, bool transpose, byte* destination) {
-            if (transpose && tensor.Shape.Length != 2) {
-                throw new ArgumentException($"Tensor {tensor} of {Path} is not 2-D, so it does not transpose.");
+            if (transpose && tensor.Shape.Length < 2) {
+                throw new ArgumentException($"Tensor {tensor} of {Path} has fewer than 2 dimensions, so it does not transpose.");
             }
             if (!SafetensorsConvert.IsSupported(tensor.Dtype)) {
                 throw new NotSupportedException($"Tensor {tensor} of {Path}: {tensor.DtypeName} to {output} is not supported.");
