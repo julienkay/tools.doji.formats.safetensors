@@ -13,6 +13,7 @@
   "documentationUrl": "https://docs.doji-tech.com/tools.doji.formats.safetensors",
   "dependencies": {
     "com.unity.burst": "1.8.17",
-    "com.unity.collections": "2.4.3"
+    "com.unity.collections": "2.4.3",
+    "com.unity.mathematics": "1.2.1"
   }
 }
